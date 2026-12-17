@@ -25,6 +25,22 @@ class EncoderTest {
     }
 
     @Test
+    void rewritesTwitterGifBrandSoAndroidCanOpenIt() {
+        byte[] header = new byte[] {
+            0, 0, 0, 24,
+            'f', 't', 'y', 'p',
+            'i', 's', 'o', '5',
+            0, 0, 2, 0,
+            'i', 's', 'o', '6',
+            'm', 'p', '4', '1'
+        };
+        assertTrue(Mp4Compat.normalizeBrand(header));
+        assertEquals("isom", new String(header, 8, 4, StandardCharsets.US_ASCII));
+        assertEquals("mp41", new String(header, 20, 4, StandardCharsets.US_ASCII));
+        assertTrue(!Mp4Compat.normalizeBrand(header));
+    }
+
+    @Test
     void writesAGifHeaderAndPlaysTwoFrames() {
         int[] red = fill(8, 8, 0x00ff0000);
         int[] blue = fill(8, 8, 0x000000ff);
