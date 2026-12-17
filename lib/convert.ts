@@ -15,12 +15,21 @@ const MAX_SECONDS = 20
 
 const MEDIA_HOSTS = new Set(["video.twimg.com", "pbs.twimg.com"])
 
+export const COMPRESS_LEVELS = ["clear", "medium", "small"] as const
+export type CompressLevel = (typeof COMPRESS_LEVELS)[number]
+
+export function parseCompress(value: unknown): CompressLevel {
+  if (value === "medium" || value === "small") return value
+  return "clear"
+}
+
 export type SaveMeta = {
   kind: "gif" | "video" | "photo"
   filename: string
   bytes: number
   seconds: number
   screenName: string | null
+  compress: CompressLevel
 }
 
 type RemoteMedia = {
@@ -28,13 +37,26 @@ type RemoteMedia = {
   url: string
 }
 
-const FILTER =
-  "fps=10,scale='min(400,iw)':-2:flags=lanczos,setsar=1,split[s0][s1];[s0]palettegen=max_colors=96:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=4"
+const PRESETS: Record<CompressLevel, { fps: number; width: number; colors: number; bayer: number }> = {
+  clear: { fps: 10, width: 400, colors: 96, bayer: 4 },
+  medium: { fps: 8, width: 280, colors: 64, bayer: 5 },
+  small: { fps: 6, width: 180, colors: 40, bayer: 5 },
+}
 
-const FILTER_SMALL =
-  "fps=8,scale='min(280,iw)':-2:flags=lanczos,setsar=1,split[s0][s1];[s0]palettegen=max_colors=64:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=5"
+function filterFor(level: CompressLevel) {
+  const preset = PRESETS[level]
+  return `fps=${preset.fps},scale='min(${preset.width},iw)':-2:flags=lanczos,setsar=1,split[s0][s1];[s0]palettegen=max_colors=${preset.colors}:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=${preset.bayer}`
+}
 
-export async function convertStatus(status: ParsedStatus): Promise<{
+function filenameFor(id: string, level: CompressLevel, ext: "gif" | "jpg" | "png") {
+  const suffix = level === "medium" ? "-m" : level === "small" ? "-s" : ""
+  return `x-${id}${suffix}.${ext}`
+}
+
+export async function convertStatus(
+  status: ParsedStatus,
+  compress: CompressLevel = "clear"
+): Promise<{
   bytes: Buffer
   contentType: string
   meta: SaveMeta
@@ -51,42 +73,28 @@ export async function convertStatus(status: ParsedStatus): Promise<{
       if (seconds > MAX_SECONDS) {
         throw new SaveError("这条超过 20 秒，转成 GIF 会太大。", 413)
       }
-      const gifPath = join(dir, "out.gif")
-      await encodeGif(input, gifPath, FILTER)
-      let gif = await readFile(gifPath)
-      if (gif.byteLength > MAX_GIF_BYTES) {
-        await encodeGif(input, gifPath, FILTER_SMALL)
-        gif = await readFile(gifPath)
-      }
-      if (gif.byteLength < 100 || gif.byteLength > MAX_GIF_BYTES) {
-        throw new SaveError("转出来的 GIF 太大，这条视频不适合存成 GIF。", 413)
-      }
       const kind = media.kind === "video" ? "video" : "gif"
-      return {
-        bytes: gif,
-        contentType: "image/gif",
-        meta: {
-          kind,
-          filename: `x-${status.id}.gif`,
-          bytes: gif.byteLength,
-          seconds: Math.round(seconds),
-          screenName: status.screenName,
-        },
-      }
+      return await gifFromMotion(input, dir, compress, Math.round(seconds), status, kind)
     }
 
     if (sniffed === "gif") {
-      return {
-        bytes: file,
-        contentType: "image/gif",
-        meta: {
-          kind: "gif",
-          filename: `x-${status.id}.gif`,
-          bytes: file.byteLength,
-          seconds: 0,
-          screenName: status.screenName,
-        },
+      if (compress === "clear") {
+        return {
+          bytes: file,
+          contentType: "image/gif",
+          meta: {
+            kind: "gif",
+            filename: filenameFor(status.id, "clear", "gif"),
+            bytes: file.byteLength,
+            seconds: 0,
+            screenName: status.screenName,
+            compress: "clear",
+          },
+        }
       }
+      const input = join(dir, "input.gif")
+      await writeFile(input, file)
+      return await gifFromMotion(input, dir, compress, 0, status, "gif")
     }
 
     if (sniffed === "jpeg" || sniffed === "png") {
@@ -96,10 +104,11 @@ export async function convertStatus(status: ParsedStatus): Promise<{
         contentType: sniffed === "png" ? "image/png" : "image/jpeg",
         meta: {
           kind: "photo",
-          filename: `x-${status.id}.${ext}`,
+          filename: filenameFor(status.id, "clear", ext),
           bytes: file.byteLength,
           seconds: 0,
           screenName: status.screenName,
+          compress: "clear",
         },
       }
     }
@@ -107,6 +116,42 @@ export async function convertStatus(status: ParsedStatus): Promise<{
     throw new SaveError("这条媒体的格式认不出来。", 415)
   } finally {
     await rm(dir, { recursive: true, force: true })
+  }
+}
+
+async function gifFromMotion(
+  input: string,
+  dir: string,
+  requested: CompressLevel,
+  seconds: number,
+  status: ParsedStatus,
+  kind: "gif" | "video"
+) {
+  const sequence: CompressLevel[] =
+    requested === "small" ? ["small"] : requested === "medium" ? ["medium", "small"] : ["clear", "medium", "small"]
+  const gifPath = join(dir, "out.gif")
+  let gif = Buffer.alloc(0)
+  let used: CompressLevel = requested
+  for (const level of sequence) {
+    await encodeGif(input, gifPath, filterFor(level))
+    gif = await readFile(gifPath)
+    used = level
+    if (gif.byteLength <= MAX_GIF_BYTES) break
+  }
+  if (gif.byteLength < 100 || gif.byteLength > MAX_GIF_BYTES) {
+    throw new SaveError("转出来的 GIF 太大，换一档压缩，或换一条再试。", 413)
+  }
+  return {
+    bytes: gif,
+    contentType: "image/gif",
+    meta: {
+      kind,
+      filename: filenameFor(status.id, used, "gif"),
+      bytes: gif.byteLength,
+      seconds,
+      screenName: status.screenName,
+      compress: used,
+    },
   }
 }
 

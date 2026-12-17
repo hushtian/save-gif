@@ -1,4 +1,4 @@
-import { convertStatus } from "@/lib/convert"
+import { convertStatus, parseCompress } from "@/lib/convert"
 import { SaveError } from "@/lib/save-error"
 import { parseXStatus } from "@/lib/x-url"
 
@@ -30,10 +30,9 @@ export async function POST(request: Request) {
   } catch {
     return jsonError("请粘贴 X 帖子链接。", 400)
   }
-  const url =
-    body && typeof body === "object" && "url" in body && typeof body.url === "string"
-      ? body.url
-      : ""
+  const record = body && typeof body === "object" ? body : {}
+  const url = "url" in record && typeof record.url === "string" ? record.url : ""
+  const compress = parseCompress("compress" in record ? record.compress : undefined)
   if (!url.trim()) return jsonError("请粘贴 X 帖子链接。", 400)
   if (url.length > 2_000) return jsonError("链接太长了。", 400)
 
@@ -44,7 +43,7 @@ export async function POST(request: Request) {
 
   active += 1
   try {
-    const result = await convertStatus(status)
+    const result = await convertStatus(status, compress)
     const meta = Buffer.from(JSON.stringify(result.meta)).toString("base64")
     return new Response(new Uint8Array(result.bytes), {
       status: 200,
@@ -76,7 +75,7 @@ function clientKey(request: Request) {
 function limited(key: string) {
   const now = Date.now()
   const recent = (hits.get(key) ?? []).filter((time) => now - time < 60_000)
-  if (recent.length >= 6) {
+  if (recent.length >= 12) {
     hits.set(key, recent)
     return true
   }

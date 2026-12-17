@@ -17,12 +17,21 @@ import { parseXStatus } from "@/lib/x-url"
 const SAMPLE =
   "https://x.com/Jan21_27/status/2133054748484112821/photo/1"
 
+type CompressLevel = "clear" | "medium" | "small"
+
+const LEVELS: { id: CompressLevel; label: string }[] = [
+  { id: "clear", label: "清晰" },
+  { id: "medium", label: "压缩" },
+  { id: "small", label: "更小" },
+]
+
 type Meta = {
   kind: "gif" | "video" | "photo"
   filename: string
   bytes: number
   seconds: number
   screenName: string | null
+  compress: CompressLevel
 }
 
 type Ready = {
@@ -42,6 +51,7 @@ export function Saver({ initialText }: { initialText: string }) {
   const [ready, setReady] = useState<Ready | null>(null)
   const [askSave, setAskSave] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [workingLabel, setWorkingLabel] = useState("正在转成 GIF")
 
   const parsed = useMemo(() => parseXStatus(url), [url])
   const filled = Boolean(parsed)
@@ -62,8 +72,9 @@ export function Saver({ initialText }: { initialText: string }) {
     }
   }
 
-  async function convert() {
+  async function convert(nextLevel: CompressLevel, ask: boolean) {
     if (!parsed || phase === "working") return
+    setWorkingLabel(nextLevel === "clear" ? "正在转成 GIF" : "正在压缩")
     setPhase("working")
     setError("")
     setSaved(false)
@@ -72,7 +83,7 @@ export function Saver({ initialText }: { initialText: string }) {
       const response = await fetch("/api/convert", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ url: parsed.display }),
+        body: JSON.stringify({ url: parsed.display, compress: nextLevel }),
         signal: AbortSignal.timeout(50_000),
       })
       const type = response.headers.get("content-type") || ""
@@ -87,7 +98,7 @@ export function Saver({ initialText }: { initialText: string }) {
         if (current) URL.revokeObjectURL(current.url)
         return { url: objectUrl, blob, meta }
       })
-      setAskSave(true)
+      setAskSave(ask)
       setPhase("idle")
     } catch (caught) {
       const message =
@@ -162,7 +173,7 @@ export function Saver({ initialText }: { initialText: string }) {
             className="mt-5 flex flex-col gap-3"
             onSubmit={(event) => {
               event.preventDefault()
-              void convert()
+              void convert("clear", true)
             }}
           >
             <label className="text-sm font-medium" htmlFor="status-url">
@@ -198,7 +209,7 @@ export function Saver({ initialText }: { initialText: string }) {
               {phase === "working" ? (
                 <>
                   <Loader2 className="animate-spin" />
-                  正在转成 GIF
+                  {workingLabel}
                 </>
               ) : (
                 "保存为 GIF"
@@ -208,7 +219,9 @@ export function Saver({ initialText }: { initialText: string }) {
 
           {phase === "working" ? (
             <p className="mt-3 text-sm leading-6 text-[#57534e]" aria-live="polite">
-              正在下载视频并转成 GIF，一般几秒钟。
+              {workingLabel === "正在压缩"
+                ? "正在按你选的大小重新做 GIF。"
+                : "正在下载视频并转成 GIF，一般几秒钟。"}
             </p>
           ) : null}
 
@@ -230,8 +243,35 @@ export function Saver({ initialText }: { initialText: string }) {
               <p className="mt-3 text-sm leading-6 text-[#44403c]">
                 {kindLabel}
                 {ready.meta.seconds > 0 ? `大约 ${ready.meta.seconds} 秒。` : ""}
-                {`文件 ${formatSize(ready.meta.bytes)}。`}
+                {`这一档是${levelName(ready.meta.compress)}，文件 ${formatSize(ready.meta.bytes)}。`}
               </p>
+              {ready.meta.kind === "photo" ? null : (
+                <div className="mt-3">
+                  <p className="mb-2 text-sm font-medium">大小</p>
+                  <div className="grid grid-cols-3 gap-2" role="group" aria-label="GIF 大小">
+                    {LEVELS.map((item) => {
+                      const selected = ready.meta.compress === item.id
+                      return (
+                        <Button
+                          key={item.id}
+                          type="button"
+                          variant={selected ? "default" : "outline"}
+                          disabled={phase === "working"}
+                          className="h-10 rounded-xl"
+                          onClick={() => {
+                            if (!selected) void convert(item.id, false)
+                          }}
+                        >
+                          {item.label}
+                        </Button>
+                      )
+                    })}
+                  </div>
+                  <p className="mt-2 text-sm leading-6 text-[#78716c]">
+                    文件太大就点「压缩」或「更小」，预览会换成更小的 GIF。
+                  </p>
+                </div>
+              )}
               {saved ? (
                 <p className="mt-2 text-sm text-[#166534]">
                   已开始下载。在手机的下载目录里可以找到这个文件。
@@ -268,7 +308,7 @@ export function Saver({ initialText }: { initialText: string }) {
           <ol className="mt-6 space-y-2 text-sm leading-6 text-[#57534e]">
             <li>1. 在 X 或微信里复制 GIF 帖子链接。</li>
             <li>2. 回到这里，点最上方的「打开链接」，链接会进输入框。</li>
-            <li>3. 点「保存为 GIF」。做好之后会问你要不要下载到手机。</li>
+            <li>3. 点「保存为 GIF」。太大就点「压缩」或「更小」，再决定要不要下载到手机。</li>
           </ol>
         </section>
 
@@ -285,7 +325,7 @@ export function Saver({ initialText }: { initialText: string }) {
             </DialogTitle>
             <DialogDescription>
               {ready
-                ? `文件大约 ${formatSize(ready.meta.bytes)}。点保存后，手机会把它下载到本地。`
+                ? `${levelName(ready.meta.compress)}这一档大约 ${formatSize(ready.meta.bytes)}。点保存后，手机会把它下载到本地。`
                 : "点保存后，手机会把它下载到本地。"}
             </DialogDescription>
           </DialogHeader>
@@ -315,6 +355,7 @@ function readMeta(value: string | null): Meta {
     bytes: 0,
     seconds: 0,
     screenName: null,
+    compress: "clear",
   }
   if (!value) return fallback
   try {
@@ -325,16 +366,25 @@ function readMeta(value: string | null): Meta {
     return {
       kind: parsed.kind,
       filename:
-        typeof parsed.filename === "string" && /^x-\d+\.(gif|jpg|png)$/.test(parsed.filename)
+        typeof parsed.filename === "string" &&
+        /^x-\d+(?:-m|-s)?\.(gif|jpg|png)$/.test(parsed.filename)
           ? parsed.filename
           : fallback.filename,
       bytes: typeof parsed.bytes === "number" ? parsed.bytes : 0,
       seconds: typeof parsed.seconds === "number" ? parsed.seconds : 0,
       screenName: typeof parsed.screenName === "string" ? parsed.screenName : null,
+      compress:
+        parsed.compress === "medium" || parsed.compress === "small" ? parsed.compress : "clear",
     }
   } catch {
     return fallback
   }
+}
+
+function levelName(level: CompressLevel) {
+  if (level === "medium") return "压缩"
+  if (level === "small") return "更小"
+  return "清晰"
 }
 
 function formatSize(bytes: number) {
