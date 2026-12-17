@@ -35,9 +35,7 @@ data class UiState(
     val ready: ReadyFile? = null,
     val askSave: Boolean = false,
     val saved: Boolean = false,
-    val videoReady: Boolean = false,
-    val askSaveVideo: Boolean = false,
-    val videoSaved: Boolean = false,
+    val cacheBytes: Long = 0,
     val screenName: String? = null,
 )
 
@@ -51,6 +49,10 @@ class SaverViewModel(app: Application) : AndroidViewModel(app) {
     private var sourceSeconds: Int = 0
     private var photoBytes: ByteArray? = null
     private var photoMime: String? = null
+
+    init {
+        refreshCache()
+    }
 
     fun setUrl(value: String) {
         _state.update { it.copy(url = value, saved = false) }
@@ -96,7 +98,7 @@ class SaverViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissSave() {
-        _state.update { it.copy(askSave = false, askSaveVideo = false) }
+        _state.update { it.copy(askSave = false) }
     }
 
     fun askSave() {
@@ -111,10 +113,7 @@ class SaverViewModel(app: Application) : AndroidViewModel(app) {
                 phase = Phase.Working,
                 error = "",
                 saved = false,
-                videoSaved = false,
-                videoReady = false,
                 askSave = false,
-                askSaveVideo = false,
                 screenName = link.screenName,
                 status = if (level == SizeLevel.Clear && it.ready == null) {
                     "正在下载视频并转成 GIF，一般几秒钟。"
@@ -127,7 +126,7 @@ class SaverViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val ready = withContext(Dispatchers.IO) { build(link, level) }
                 _state.update {
-                    it.copy(phase = Phase.Ready, status = "", ready = ready, askSave = ask)
+                    it.copy(phase = Phase.Ready, status = "", ready = ready, askSave = ask, cacheBytes = cacheBytes())
                 }
             } catch (error: UserMessage) {
                 _state.update {
@@ -135,32 +134,44 @@ class SaverViewModel(app: Application) : AndroidViewModel(app) {
                         phase = Phase.Error,
                         status = "",
                         error = error.message ?: "转换失败了，过一会儿再试。",
-                        videoReady = sourceFile?.exists() == true && photoBytes == null,
+                        cacheBytes = cacheBytes(),
                     )
                 }
             } catch (_: Exception) {
-                _state.update { it.copy(phase = Phase.Error, status = "", error = "网络中断了，再点一次保存为 GIF。") }
+                _state.update {
+                    it.copy(
+                        phase = Phase.Error,
+                        status = "",
+                        error = "网络中断了，再点一次保存为 GIF。",
+                        cacheBytes = cacheBytes(),
+                    )
+                }
             }
         }
     }
 
-    fun askSaveVideo() {
-        if (sourceFile?.exists() == true) _state.update { it.copy(askSaveVideo = true) }
+    fun refreshCache() {
+        _state.update { it.copy(cacheBytes = cacheBytes()) }
     }
 
-    fun saveVideo() {
-        val file = sourceFile?.takeIf { it.exists() } ?: return
-        val name = "x-${sourceId ?: "video"}.mp4"
+    fun clearCache() {
+        if (_state.value.phase == Phase.Working) return
         viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    GalleryStore.saveVideo(getApplication(), file, name)
-                }
-                _state.update { it.copy(videoSaved = true, askSaveVideo = false, error = "") }
-            } catch (error: UserMessage) {
-                _state.update { it.copy(askSaveVideo = false, error = error.message ?: "系统没有允许保存到相册。") }
-            } catch (_: Exception) {
-                _state.update { it.copy(askSaveVideo = false, error = "系统没有允许保存到相册。") }
+            val freed = withContext(Dispatchers.IO) {
+                val files = cacheFiles()
+                val total = files.sumOf { it.length() }
+                files.forEach { it.delete() }
+                sourceFile = null
+                sourceId = null
+                photoBytes = null
+                photoMime = null
+                total
+            }
+            _state.update {
+                it.copy(
+                    cacheBytes = 0,
+                    hint = if (freed > 0) "已清除 ${formatBytes(freed)} 缓存。" else "没有需要清除的缓存。",
+                )
             }
         }
     }
@@ -267,7 +278,24 @@ class SaverViewModel(app: Application) : AndroidViewModel(app) {
         return if (read <= 0) ByteArray(0) else buffer.copyOf(read)
     }
 
+    private fun cacheBytes(): Long = cacheFiles().sumOf { it.length() }
+
+    private fun cacheFiles(): List<File> {
+        val app = getApplication<Application>()
+        return listOfNotNull(app.cacheDir, app.externalCacheDir).flatMap { dir ->
+            dir.listFiles()?.filter { file ->
+                file.isFile && file.name.startsWith("source-") && file.name.endsWith(".mp4")
+            }.orEmpty()
+        }
+    }
+
     companion object {
         const val SAMPLE = "https://x.com/Jan21_27/status/2133054748484112821/photo/1"
+
+        private fun formatBytes(bytes: Long): String {
+            if (bytes < 1024) return "$bytes B"
+            if (bytes < 1024 * 1024) return "${bytes / 1024} KB"
+            return "%.1f MB".format(bytes / (1024.0 * 1024.0))
+        }
     }
 }

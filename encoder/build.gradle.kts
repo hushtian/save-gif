@@ -8,6 +8,7 @@ java {
 }
 
 dependencies {
+    api("org.jcodec:jcodec:0.2.5")
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
 }
 

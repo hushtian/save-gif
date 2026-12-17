@@ -4,7 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 class EncoderTest {
@@ -49,6 +52,24 @@ class EncoderTest {
         assertEquals("GIF89a", header);
         assertTrue(gif[gif.length - 1] == 0x3b);
         assertTrue(gif.length > 32);
+    }
+
+    @Test
+    void decodesAnXGifVideoWhenTheSampleIsPresent() throws Exception {
+        File sample = new File("/tmp/jcodec-test/sample.mp4");
+        Assumptions.assumeTrue(sample.isFile());
+        H264Frames.Clip clip = H264Frames.clip(sample, 8, 360);
+        assertNotNull(clip);
+        assertEquals(8, clip.frames.length);
+        assertTrue(clip.width <= 360 && clip.width >= 2);
+        assertTrue(clip.height >= 2);
+        HashSet<Integer> colors = new HashSet<>();
+        for (int i = 0; i < clip.frames[1].length; i += 17) {
+            colors.add(clip.frames[1][i]);
+        }
+        assertTrue(colors.size() > 8);
+        byte[] gif = GifEncoder.encode(clip.width, clip.height, clip.frames, 12, 128);
+        assertEquals("GIF89a", new String(gif, 0, 6, StandardCharsets.US_ASCII));
     }
 
     private static int[] fill(int width, int height, int rgb) {

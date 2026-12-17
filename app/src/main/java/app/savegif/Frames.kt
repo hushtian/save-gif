@@ -33,9 +33,16 @@ object Frames {
     fun pixels(file: File, level: SizeLevel, durationMs: Long): ArgbClip {
         normalize(file)
         val duration = trackDurationMs(file).takeIf { it > 0 } ?: durationMs
+        try {
+            val clip = H264Frames.clip(file, frameCount(duration * 1000L, level), level.maxWidth)
+            if (clip != null && clip.frames.isNotEmpty()) {
+                return ArgbClip(clip.width, clip.height, clip.frames)
+            }
+        } catch (_: Exception) {
+        }
         val bitmaps = decode(file, level, duration).ifEmpty { retrieve(file, level, duration) }
         if (bitmaps.isEmpty()) {
-            throw UserMessage("这台手机解不开视频里的画面，还没做成 GIF。视频只在应用内部，相册里还没有。")
+            throw UserMessage("这台手机解不开视频里的画面，还没做成 GIF。")
         }
         return pack(bitmaps, level.maxWidth)
     }
@@ -80,13 +87,11 @@ object Frames {
 
     private fun decode(file: File, level: SizeLevel, durationMs: Long): List<Bitmap> {
         for (software in listOf(false, true)) {
-            for (imageFormat in intArrayOf(PixelFormat.RGBA_8888, ImageFormat.YUV_420_888)) {
-                val rendered = render(file, level, durationMs, software, imageFormat)
-                if (rendered.isNotEmpty()) return rendered
-            }
-            val buffered = pull(file, level, durationMs, software)
-            if (buffered.isNotEmpty()) return buffered
+            val rendered = render(file, level, durationMs, software, ImageFormat.YUV_420_888)
+            if (rendered.isNotEmpty()) return rendered
         }
+        val buffered = pull(file, level, durationMs, software = true)
+        if (buffered.isNotEmpty()) return buffered
         return emptyList()
     }
 
@@ -170,7 +175,7 @@ object Frames {
         val info = MediaCodec.BufferInfo()
         var inputDone = false
         var outputFormat: MediaFormat? = null
-        val deadline = SystemClock.elapsedRealtime() + 20_000L
+        val deadline = SystemClock.elapsedRealtime() + 8_000L
         while (kept.size < want && SystemClock.elapsedRealtime() < deadline) {
             if (!inputDone) {
                 val inIndex = decoder.dequeueInputBuffer(10_000)
@@ -187,13 +192,14 @@ object Frames {
                     }
                 }
             }
-            when (val outIndex = decoder.dequeueOutputBuffer(info, 10_000)) {
-                MediaCodec.INFO_TRY_AGAIN_LATER -> if (inputDone) return
+            when (val outIndex = decoder.dequeueOutputBuffer(info, 50_000)) {
+                MediaCodec.INFO_TRY_AGAIN_LATER -> if (inputDone && kept.isNotEmpty()) return
                 MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> outputFormat = decoder.outputFormat
                 else -> if (outIndex >= 0) {
                     val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    val config = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
                     val time = info.presentationTimeUs.coerceAtLeast(0L)
-                    val take = info.size > 0 && kept.size < want && shouldTake(durationUs, targets, nextTarget, time)
+                    val take = !config && kept.size < want && shouldTake(durationUs, targets, nextTarget, time)
                     if (take) {
                         decoder.releaseOutputBuffer(outIndex, true)
                         val image = nextImage(reader)
@@ -308,7 +314,7 @@ object Frames {
         var nextTarget = 0
         val info = MediaCodec.BufferInfo()
         var inputDone = false
-        val deadline = SystemClock.elapsedRealtime() + 20_000L
+        val deadline = SystemClock.elapsedRealtime() + 8_000L
         while (kept.size < want && SystemClock.elapsedRealtime() < deadline) {
             if (!inputDone) {
                 val inIndex = decoder.dequeueInputBuffer(10_000)
@@ -325,8 +331,8 @@ object Frames {
                     }
                 }
             }
-            when (val outIndex = decoder.dequeueOutputBuffer(info, 10_000)) {
-                MediaCodec.INFO_TRY_AGAIN_LATER -> if (inputDone) return
+            when (val outIndex = decoder.dequeueOutputBuffer(info, 50_000)) {
+                MediaCodec.INFO_TRY_AGAIN_LATER -> if (inputDone && kept.isNotEmpty()) return
                 MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> Unit
                 else -> if (outIndex >= 0) {
                     val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0

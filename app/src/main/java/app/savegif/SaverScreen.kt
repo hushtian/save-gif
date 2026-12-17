@@ -69,6 +69,7 @@ fun SaverScreen(model: SaverViewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 model.offerClipboard(clipboardText(context), replace = false)
+                model.refreshCache()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -78,10 +79,6 @@ fun SaverScreen(model: SaverViewModel) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) model.save()
     }
-    val videoPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) model.saveVideo()
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -172,21 +169,6 @@ fun SaverScreen(model: SaverViewModel) {
             if (state.error.isNotBlank()) {
                 Text(state.error, color = Color(0xFFB91C1C), fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
             }
-            if (state.videoSaved) {
-                Text(
-                    "原视频已保存。打开相册，切到「视频」，文件夹是「存GIF」。",
-                    color = Color(0xFF166534),
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(top = 10.dp),
-                )
-            } else if (state.videoReady && state.phase != Phase.Working) {
-                OutlinedButton(
-                    onClick = model::askSaveVideo,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp),
-                ) { Text("把原视频存到相册") }
-            }
             val ready = state.ready
             if (ready != null) {
                 GifPreview(ready.bytes)
@@ -244,6 +226,13 @@ fun SaverScreen(model: SaverViewModel) {
                 fontSize = 13.sp,
                 modifier = Modifier.padding(top = 16.dp),
             )
+            TextButton(
+                onClick = model::clearCache,
+                enabled = state.phase != Phase.Working && state.cacheBytes > 0,
+                modifier = Modifier.padding(top = 4.dp),
+            ) {
+                Text(if (state.cacheBytes > 0) "清除缓存（${formatBytes(state.cacheBytes)}）" else "缓存是空的")
+            }
         }
         Text(
             "手机系统顶部那条「打开网址」是系统弹的。打开本应用后，点最上方的「打开链接」，刚复制的 X 链接会填进输入框。从微信分享文字到「存 GIF」也可以。",
@@ -273,25 +262,6 @@ fun SaverScreen(model: SaverViewModel) {
                         permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                     } else {
                         model.save()
-                    }
-                }) { Text("保存到手机") }
-            },
-            dismissButton = {
-                TextButton(onClick = model::dismissSave) { Text("先不保存") }
-            },
-        )
-    }
-    if (state.askSaveVideo) {
-        AlertDialog(
-            onDismissRequest = model::dismissSave,
-            title = { Text("把原视频存到相册？") },
-            text = { Text("这份还没转成 GIF。确认后会出现在相册的视频里，文件夹是「存GIF」，文件是 mp4。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (needsStoragePermission(context)) {
-                        videoPermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                    } else {
-                        model.saveVideo()
                     }
                 }) { Text("保存到手机") }
             },
@@ -365,6 +335,13 @@ private fun levelName(level: SizeLevel) = when (level) {
     SizeLevel.Clear -> "清晰"
     SizeLevel.Medium -> "压缩"
     SizeLevel.Small -> "更小"
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes <= 0) return "0 B"
+    if (bytes < 1024) return "$bytes B"
+    if (bytes < 1024 * 1024) return "${bytes / 1024} KB"
+    return "%.1f MB".format(bytes / (1024.0 * 1024.0))
 }
 
 private fun formatSize(bytes: Int): String {
