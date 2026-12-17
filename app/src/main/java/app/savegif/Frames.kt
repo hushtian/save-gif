@@ -2,8 +2,11 @@ package app.savegif
 
 import android.graphics.Bitmap
 import android.graphics.ImageFormat
+import android.graphics.PixelFormat
 import android.media.Image
+import android.media.ImageReader
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -76,9 +79,172 @@ object Frames {
     }
 
     private fun decode(file: File, level: SizeLevel, durationMs: Long): List<Bitmap> {
-        val hardware = pull(file, level, durationMs, software = false)
-        if (hardware.isNotEmpty()) return hardware
-        return pull(file, level, durationMs, software = true)
+        for (software in listOf(false, true)) {
+            for (imageFormat in intArrayOf(PixelFormat.RGBA_8888, ImageFormat.YUV_420_888)) {
+                val rendered = render(file, level, durationMs, software, imageFormat)
+                if (rendered.isNotEmpty()) return rendered
+            }
+            val buffered = pull(file, level, durationMs, software)
+            if (buffered.isNotEmpty()) return buffered
+        }
+        return emptyList()
+    }
+
+    private fun render(
+        file: File,
+        level: SizeLevel,
+        durationMs: Long,
+        software: Boolean,
+        imageFormat: Int,
+    ): List<Bitmap> {
+        val extractor = MediaExtractor()
+        var decoder: MediaCodec? = null
+        var reader: ImageReader? = null
+        var started = false
+        val kept = ArrayList<Bitmap>(level.maxFrames)
+        var descriptor: ParcelFileDescriptor? = null
+        try {
+            descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            open(extractor, descriptor, file.length())
+            val track = videoTrack(extractor) ?: return emptyList()
+            extractor.selectTrack(track)
+            val format = extractor.getTrackFormat(track)
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: return emptyList()
+            if (!format.containsKey(MediaFormat.KEY_WIDTH) || !format.containsKey(MediaFormat.KEY_HEIGHT)) {
+                return emptyList()
+            }
+            val width = format.getInteger(MediaFormat.KEY_WIDTH).coerceAtLeast(2)
+            val height = format.getInteger(MediaFormat.KEY_HEIGHT).coerceAtLeast(2)
+            val durationUs = trackDurationUs(format, durationMs)
+            reader = ImageReader.newInstance(width, height, imageFormat, 3)
+            decoder = if (software) softwareDecoder(mime) else MediaCodec.createDecoderByType(mime)
+            if (decoder == null) return emptyList()
+            decoder.configure(format, reader.surface, null, 0)
+            decoder.start()
+            started = true
+            drainSurface(extractor, decoder, reader, kept, level, durationUs)
+            return kept
+        } catch (_: Exception) {
+            kept.forEach { if (!it.isRecycled) it.recycle() }
+            kept.clear()
+            return emptyList()
+        } finally {
+            if (started) {
+                try {
+                    decoder?.stop()
+                } catch (_: Exception) {
+                }
+            }
+            try {
+                decoder?.release()
+            } catch (_: Exception) {
+            }
+            try {
+                reader?.close()
+            } catch (_: Exception) {
+            }
+            try {
+                extractor.release()
+            } catch (_: Exception) {
+            }
+            try {
+                descriptor?.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun drainSurface(
+        extractor: MediaExtractor,
+        decoder: MediaCodec,
+        reader: ImageReader,
+        kept: MutableList<Bitmap>,
+        level: SizeLevel,
+        durationUs: Long,
+    ) {
+        val want = frameCount(durationUs, level)
+        val targets = LongArray(want) { index ->
+            if (durationUs <= 0L) 0L else index * durationUs / want
+        }
+        var nextTarget = 0
+        val info = MediaCodec.BufferInfo()
+        var inputDone = false
+        var outputFormat: MediaFormat? = null
+        val deadline = SystemClock.elapsedRealtime() + 20_000L
+        while (kept.size < want && SystemClock.elapsedRealtime() < deadline) {
+            if (!inputDone) {
+                val inIndex = decoder.dequeueInputBuffer(10_000)
+                if (inIndex >= 0) {
+                    val buffer = decoder.getInputBuffer(inIndex) ?: continue
+                    val size = extractor.readSampleData(buffer, 0)
+                    if (size < 0) {
+                        decoder.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputDone = true
+                    } else {
+                        val time = extractor.sampleTime.coerceAtLeast(0L)
+                        decoder.queueInputBuffer(inIndex, 0, size, time, 0)
+                        extractor.advance()
+                    }
+                }
+            }
+            when (val outIndex = decoder.dequeueOutputBuffer(info, 10_000)) {
+                MediaCodec.INFO_TRY_AGAIN_LATER -> if (inputDone) return
+                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> outputFormat = decoder.outputFormat
+                else -> if (outIndex >= 0) {
+                    val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    val time = info.presentationTimeUs.coerceAtLeast(0L)
+                    val take = info.size > 0 && kept.size < want && shouldTake(durationUs, targets, nextTarget, time)
+                    if (take) {
+                        decoder.releaseOutputBuffer(outIndex, true)
+                        val image = nextImage(reader)
+                        if (image != null) {
+                            try {
+                                val full = cropToVisible(imageToBitmap(image), outputFormat ?: decoder.outputFormat)
+                                val scaled = scale(full, level.maxWidth)
+                                if (scaled !== full) full.recycle()
+                                kept += scaled
+                                if (durationUs > 0L) {
+                                    while (nextTarget < targets.size && time + 1_000L >= targets[nextTarget]) {
+                                        nextTarget++
+                                    }
+                                }
+                            } finally {
+                                image.close()
+                            }
+                        }
+                    } else {
+                        decoder.releaseOutputBuffer(outIndex, false)
+                    }
+                    if (eos || time > 20_000_000L) return
+                }
+            }
+        }
+    }
+
+    private fun nextImage(reader: ImageReader): Image? {
+        val deadline = SystemClock.elapsedRealtime() + 500L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            val image = try {
+                reader.acquireNextImage()
+            } catch (_: Exception) {
+                null
+            }
+            if (image != null) return image
+            SystemClock.sleep(8)
+        }
+        return null
+    }
+
+    private fun shouldTake(durationUs: Long, targets: LongArray, nextTarget: Int, timeUs: Long): Boolean {
+        if (durationUs <= 0L) return true
+        return nextTarget < targets.size && timeUs + 1_000L >= targets[nextTarget]
+    }
+
+    private fun trackDurationUs(format: MediaFormat, durationMs: Long): Long {
+        if (format.containsKey(MediaFormat.KEY_DURATION) && format.getLong(MediaFormat.KEY_DURATION) > 0) {
+            return format.getLong(MediaFormat.KEY_DURATION)
+        }
+        return if (durationMs > 0) durationMs * 1000L else 0L
     }
 
     private fun pull(file: File, level: SizeLevel, durationMs: Long, software: Boolean): List<Bitmap> {
@@ -94,12 +260,7 @@ object Frames {
             extractor.selectTrack(track)
             val format = extractor.getTrackFormat(track)
             val mime = format.getString(MediaFormat.KEY_MIME) ?: return emptyList()
-            val durationUs = when {
-                format.containsKey(MediaFormat.KEY_DURATION) && format.getLong(MediaFormat.KEY_DURATION) > 0 ->
-                    format.getLong(MediaFormat.KEY_DURATION)
-                durationMs > 0 -> durationMs * 1000L
-                else -> 0L
-            }
+            val durationUs = trackDurationUs(format, durationMs)
             decoder = if (software) softwareDecoder(mime) else MediaCodec.createDecoderByType(mime)
             if (decoder == null) return emptyList()
             decoder.configure(format, null, null, 0)
@@ -170,26 +331,17 @@ object Frames {
                 else -> if (outIndex >= 0) {
                     val eos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                     val time = info.presentationTimeUs.coerceAtLeast(0L)
-                    val take = info.size > 0 && kept.size < want && (
-                        durationUs <= 0L || (nextTarget < targets.size && time + 1_000L >= targets[nextTarget])
-                        )
+                    val take = info.size > 0 && kept.size < want && shouldTake(durationUs, targets, nextTarget, time)
                     if (take) {
-                        val image = decoder.getOutputImage(outIndex)
-                        if (image != null) {
-                            try {
-                                if (image.format == ImageFormat.YUV_420_888 && image.planes.size >= 3) {
-                                    val full = yuvToBitmap(image)
-                                    val scaled = scale(full, level.maxWidth)
-                                    if (scaled !== full) full.recycle()
-                                    kept += scaled
-                                    if (durationUs > 0L) {
-                                        while (nextTarget < targets.size && time + 1_000L >= targets[nextTarget]) {
-                                            nextTarget++
-                                        }
-                                    }
+                        val full = frameFromBuffer(decoder, outIndex, info)
+                        if (full != null) {
+                            val scaled = scale(full, level.maxWidth)
+                            if (scaled !== full) full.recycle()
+                            kept += scaled
+                            if (durationUs > 0L) {
+                                while (nextTarget < targets.size && time + 1_000L >= targets[nextTarget]) {
+                                    nextTarget++
                                 }
-                            } finally {
-                                image.close()
                             }
                         }
                     }
@@ -203,6 +355,152 @@ object Frames {
     private fun frameCount(durationUs: Long, level: SizeLevel): Int {
         if (durationUs <= 0L) return level.maxFrames
         return ((durationUs / 1000L) * level.fps / 1000L).toInt().coerceIn(1, level.maxFrames)
+    }
+
+    private fun frameFromBuffer(decoder: MediaCodec, index: Int, info: MediaCodec.BufferInfo): Bitmap? {
+        val image = try {
+            decoder.getOutputImage(index)
+        } catch (_: Exception) {
+            null
+        }
+        if (image != null) {
+            try {
+                return imageToBitmap(image)
+            } catch (_: Exception) {
+                return null
+            } finally {
+                image.close()
+            }
+        }
+        return bitmapFromRaw(decoder, index, info)
+    }
+
+    private fun imageToBitmap(image: Image): Bitmap {
+        if (image.format == ImageFormat.YUV_420_888 && image.planes.size >= 3) {
+            return yuvToBitmap(image)
+        }
+        return packedToBitmap(image)
+    }
+
+    private fun packedToBitmap(image: Image): Bitmap {
+        val crop = image.cropRect
+        val width = crop.width().coerceAtLeast(1)
+        val height = crop.height().coerceAtLeast(1)
+        val plane = image.planes[0]
+        val buffer = plane.buffer
+        val pixels = IntArray(width * height)
+        val pixelStride = plane.pixelStride.coerceAtLeast(4)
+        for (row in 0 until height) {
+            for (col in 0 until width) {
+                val index = buffer.position() + (crop.top + row) * plane.rowStride + (crop.left + col) * pixelStride
+                if (index + 3 >= buffer.limit()) continue
+                val r = buffer.get(index).toInt() and 0xff
+                val g = buffer.get(index + 1).toInt() and 0xff
+                val b = buffer.get(index + 2).toInt() and 0xff
+                val a = buffer.get(index + 3).toInt() and 0xff
+                pixels[row * width + col] = (a shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun bitmapFromRaw(decoder: MediaCodec, index: Int, info: MediaCodec.BufferInfo): Bitmap? {
+        val format = try {
+            decoder.outputFormat
+        } catch (_: Exception) {
+            return null
+        }
+        val buffer = decoder.getOutputBuffer(index)?.duplicate() ?: return null
+        val end = (info.offset + info.size).coerceAtMost(buffer.capacity())
+        if (info.offset < 0 || info.size <= 0 || info.offset >= end) return null
+        buffer.position(info.offset)
+        buffer.limit(end)
+        if (!format.containsKey(MediaFormat.KEY_COLOR_FORMAT)) return null
+        val color = format.getInteger(MediaFormat.KEY_COLOR_FORMAT)
+        val width = visibleSize(format, MediaFormat.KEY_WIDTH, "crop-left", "crop-right")
+        val height = visibleSize(format, MediaFormat.KEY_HEIGHT, "crop-top", "crop-bottom")
+        if (width <= 0 || height <= 0) return null
+        val stride = format.integer(MediaFormat.KEY_STRIDE, width).coerceAtLeast(width)
+        val slice = format.integer(MediaFormat.KEY_SLICE_HEIGHT, height).coerceAtLeast(height)
+        val bytes = ByteArray(buffer.remaining())
+        buffer.duplicate().get(bytes)
+        return when (color) {
+            MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar ->
+                planarToBitmap(bytes, width, height, stride, slice)
+            MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar,
+            MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420PackedSemiPlanar,
+            0x7F000001,
+            -> semiPlanarToBitmap(bytes, width, height, stride, slice)
+            else -> null
+        }
+    }
+
+    private fun visibleSize(format: MediaFormat, sizeKey: String, lowKey: String, highKey: String): Int {
+        if (format.containsKey(lowKey) && format.containsKey(highKey)) {
+            return (format.getInteger(highKey) - format.getInteger(lowKey) + 1).coerceAtLeast(1)
+        }
+        return if (format.containsKey(sizeKey)) format.getInteger(sizeKey) else 0
+    }
+
+    private fun MediaFormat.integer(key: String, fallback: Int): Int {
+        if (!containsKey(key)) return fallback
+        val value = getInteger(key)
+        return if (value > 0) value else fallback
+    }
+
+    private fun planarToBitmap(bytes: ByteArray, width: Int, height: Int, stride: Int, slice: Int): Bitmap {
+        val pixels = IntArray(width * height)
+        val uBase = stride * slice
+        val vBase = uBase + (stride / 2) * (slice / 2)
+        var offset = 0
+        for (row in 0 until height) {
+            for (col in 0 until width) {
+                val y = sample(bytes, row * stride + col)
+                val u = sample(bytes, uBase + (row / 2) * (stride / 2) + col / 2)
+                val v = sample(bytes, vBase + (row / 2) * (stride / 2) + col / 2)
+                pixels[offset++] = yuvToRgb(y, u, v)
+            }
+        }
+        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun semiPlanarToBitmap(bytes: ByteArray, width: Int, height: Int, stride: Int, slice: Int): Bitmap {
+        val pixels = IntArray(width * height)
+        val uvBase = stride * slice
+        var offset = 0
+        for (row in 0 until height) {
+            for (col in 0 until width) {
+                val y = sample(bytes, row * stride + col)
+                val uv = uvBase + (row / 2) * stride + (col and 1.inv())
+                val u = sample(bytes, uv)
+                val v = sample(bytes, uv + 1)
+                pixels[offset++] = yuvToRgb(y, u, v)
+            }
+        }
+        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun sample(bytes: ByteArray, index: Int): Int {
+        if (index < 0 || index >= bytes.size) return 128
+        return bytes[index].toInt() and 0xff
+    }
+
+    private fun cropToVisible(bitmap: Bitmap, format: MediaFormat): Bitmap {
+        if (!format.containsKey("crop-left") || !format.containsKey("crop-top") ||
+            !format.containsKey("crop-right") || !format.containsKey("crop-bottom")
+        ) {
+            return bitmap
+        }
+        val left = format.getInteger("crop-left")
+        val top = format.getInteger("crop-top")
+        val width = format.getInteger("crop-right") - left + 1
+        val height = format.getInteger("crop-bottom") - top + 1
+        if (width <= 0 || height <= 0 || left < 0 || top < 0) return bitmap
+        if (left + width > bitmap.width || top + height > bitmap.height) return bitmap
+        if (left == 0 && top == 0 && width == bitmap.width && height == bitmap.height) return bitmap
+        val cropped = Bitmap.createBitmap(bitmap, left, top, width, height)
+        if (cropped !== bitmap) bitmap.recycle()
+        return cropped
     }
 
     private fun yuvToBitmap(image: Image): Bitmap {
@@ -251,7 +549,11 @@ object Frames {
         var descriptor: ParcelFileDescriptor? = null
         try {
             descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-            retriever.setDataSource(descriptor.fileDescriptor, 0, file.length())
+            try {
+                retriever.setDataSource(file.absolutePath)
+            } catch (_: Exception) {
+                retriever.setDataSource(descriptor.fileDescriptor, 0, file.length())
+            }
             for (index in 0 until count) {
                 val frame = frameAt(retriever, index, count, durationMs) ?: continue
                 val software = softwareCopy(frame)

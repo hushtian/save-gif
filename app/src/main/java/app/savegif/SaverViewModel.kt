@@ -187,7 +187,9 @@ class SaverViewModel(app: Application) : AndroidViewModel(app) {
         photoBytes = null
         photoMime = null
         val media = TweetMedia.load(link)
-        val dest = File(getApplication<Application>().cacheDir, "source-${link.id}")
+        val app = getApplication<Application>()
+        val dir = app.externalCacheDir ?: app.cacheDir
+        val dest = File(dir, "source-${link.id}.mp4")
         Net.download(media.url, TweetMedia.MEDIA_HOSTS, dest)
         when {
             looksLikeMp4(dest) -> {
