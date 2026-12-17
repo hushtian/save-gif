@@ -2,34 +2,80 @@
 
 安卓应用。把 X（Twitter）上的 GIF 链接转成真正的 GIF，太大可以压缩，确认后再保存到相册。
 
-X 上的 GIF 下载下来其实是 MP4 视频。这个应用在手机上读取帖子、抽出画面、做成 GIF，然后问你要不要放进相册的「存GIF」文件夹。
+X 上的 GIF 下载下来其实是一段 MP4 视频。这个应用在手机上读取帖子、抽出画面、做成 GIF，然后问你要不要放进相册的「存GIF」文件夹。
 
-## 怎么用
+适用于 Android 8.0 及以上。
 
-1. 用 Android Studio 打开这个项目，菜单选 **Build → Build Bundle(s) / APK(s) → Build APK(s)**。
-2. 调试包在 `app/build/outputs/apk/debug/app-debug.apk`，拷到手机安装。
-3. 在 X 或微信里复制 GIF 帖子链接。
-4. 打开「存 GIF」，点最上方的「打开链接」，或把链接粘贴进输入框。也可以从别的应用把文字分享到「存 GIF」。
-5. 点「保存为 GIF」。预览出来后，如果太大，点「压缩」或「更小」。
-6. 确认「保存到手机」。
+## 安装
 
-手机系统自己弹出的「打开网址」浮条，普通应用替换不了。应用顶部的「打开链接」会读取剪贴板里的 X 链接。
+到 [Releases](https://github.com/hushtian/save-gif/releases) 下载 `save-gif.apk`，传到手机后打开安装。
+
+直接下载：
+
+```text
+https://github.com/hushtian/save-gif/releases/latest/download/save-gif.apk
+```
+
+手机如果提示「禁止安装未知应用」，到系统设置里允许浏览器或文件管理器安装应用。第一次安装后，以后的新包可以直接覆盖，不用先卸载。
+
+安装包由 GitHub Actions 在每次推送到 `main` 时编译。编译还没结束时，Releases 里暂时没有文件，等 [Actions](https://github.com/hushtian/save-gif/actions) 里的「编译安装包」变绿即可。
+
+## 使用
+
+1. 在 X 或微信里复制 GIF 帖子的链接。例如 `https://x.com/用户名/status/数字/photo/1`。
+2. 打开「存 GIF」。
+3. 点最上方的「打开链接」。剪贴板里的 X 链接会填进输入框。也可以自己粘贴，或从微信把这段文字分享到「存 GIF」。
+4. 点「保存为 GIF」。手机会下载视频并转成 GIF，一般几秒钟。
+5. 看预览。文件太大就点「压缩」或「更小」，预览会换成更小的那一档。
+6. 点「保存到手机」，在弹出的确认里再点一次「保存到手机」。
+
+保存之后，到相册的「存GIF」文件夹里找。文件名类似 `x-帖子编号.gif`，压缩档是 `x-帖子编号-m.gif`，更小档是 `x-帖子编号-s.gif`。
+
+三档大小：
+
+| 按钮 | 效果 |
+| --- | --- |
+| 清晰 | 较宽的画面，颜色更多，文件最大 |
+| 压缩 | 画面窄一些，文件大约是清晰档的一小半 |
+| 更小 | 画面更窄、颜色更少，文件最小 |
+
+如果这条其实是一张静图，应用会直接让你保存原图，不显示这三档。
+
+## 说明
+
+- 手机系统自己弹出的「打开网址」浮条，普通应用替换不了。打开本应用后，点最上方的「打开链接」。
+- 从别的应用把文字分享到「存 GIF」，链接也会填进输入框。
+- 在系统设置里允许「存 GIF」打开 `x.com` 链接后，点开帖子时可以选择这个应用。
+- 超过 20 秒的视频不会转，避免 GIF 过大。下载超过 25 MB 也会停掉。
+- 转换需要能访问网络。应用只向 X 的视频地址和公开的帖子接口发请求。
+- Android 9 及更早的系统，第一次保存时会请求存储权限。
 
 ## 自己编译
 
-需要 JDK 17 或更高，以及 Android SDK（compileSdk 35）。Android Studio 会自己准备 SDK。
+需要 JDK 17 或更高，以及 Android SDK（compileSdk 35、build-tools 35.0.0）。用 Android Studio 打开这个项目即可，SDK 不全时它会提示安装。
 
 命令行：
 
 ```bash
 export ANDROID_HOME="$HOME/Android/Sdk"
-./gradlew assembleDebug
+./gradlew assembleRelease
 ```
 
-生成的安装包：
+安装包在：
 
 ```text
-app/build/outputs/apk/debug/app-debug.apk
+app/build/outputs/apk/release/app-release.apk
 ```
 
-装到手机后，系统设置里允许「存 GIF」打开 `x.com` 链接，点开帖子时就可以选这个应用。
+调试包用 `./gradlew assembleDebug`，输出在 `app/build/outputs/apk/debug/app-debug.apk`。
+
+## GitHub 自动编译
+
+`.github/workflows/apk.yml` 会在推送到 `main` 时：
+
+1. 跑编码器测试。
+2. 编译签名过的 release 安装包。
+3. 把 `save-gif.apk` 挂到本次 Actions 的构建产物里。
+4. 更新 Releases 里标签为 `apk` 的那一版，并把它标成最新版本。
+
+仓库里的 `release.keystore` 用来给这个安装包签名，密码是 `save-gif`。签名固定之后，以后下载的新包才能覆盖安装。这是给个人安装用的密钥，写在仓库里，不要拿去上架应用商店。
