@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -84,6 +85,7 @@ fun SaverScreen(model: SaverViewModel) {
             .fillMaxSize()
             .background(Paper)
             .statusBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
@@ -119,6 +121,7 @@ fun SaverScreen(model: SaverViewModel) {
                 Column(Modifier.padding(start = 12.dp)) {
                     Text("存 GIF", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = Ink)
                     Text("X 上的 GIF，存成真正的 GIF", color = Muted, fontSize = 13.sp)
+                    Text("版本 ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 12.sp)
                 }
             }
             Text(
@@ -162,6 +165,15 @@ fun SaverScreen(model: SaverViewModel) {
                 } else {
                     Text("保存为 GIF")
                 }
+            }
+            OutlinedButton(
+                onClick = model::clearCache,
+                enabled = state.phase != Phase.Working,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+            ) {
+                Text(if (state.cacheBytes > 0) "清除缓存（${formatBytes(state.cacheBytes)}）" else "清除缓存")
             }
             if (state.status.isNotBlank()) {
                 Text(state.status, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
@@ -221,18 +233,11 @@ fun SaverScreen(model: SaverViewModel) {
                 }
             }
             Text(
-                "1. 在 X 或微信里复制 GIF 帖子链接。\n2. 回到这里，点最上方的「打开链接」。\n3. 点「保存为 GIF」。太大就点「压缩」或「更小」，再保存到相册。",
+                "1. 在 X 或微信里复制 GIF 帖子链接。\n2. 回到这里，点最上方的「打开链接」。\n3. 点「保存为 GIF」。太大就点「压缩」或「更小」，再保存到相册。\n4. 下载的视频只在应用里。点「清除缓存」可以删掉。",
                 color = Muted,
                 fontSize = 13.sp,
                 modifier = Modifier.padding(top = 16.dp),
             )
-            TextButton(
-                onClick = model::clearCache,
-                enabled = state.phase != Phase.Working && state.cacheBytes > 0,
-                modifier = Modifier.padding(top = 4.dp),
-            ) {
-                Text(if (state.cacheBytes > 0) "清除缓存（${formatBytes(state.cacheBytes)}）" else "缓存是空的")
-            }
         }
         Text(
             "手机系统顶部那条「打开网址」是系统弹的。打开本应用后，点最上方的「打开链接」，刚复制的 X 链接会填进输入框。从微信分享文字到「存 GIF」也可以。",

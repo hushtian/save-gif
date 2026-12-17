@@ -51,9 +51,10 @@ https://github.com/hushtian/save-gif/releases/latest/download/save-gif.apk
 - 从别的应用把文字分享到「存 GIF」，链接也会填进输入框。
 - 在系统设置里允许「存 GIF」打开 `x.com` 链接后，点开帖子时可以选择这个应用。
 - 超过 20 秒的视频不会转，避免 GIF 过大。下载超过 25 MB 也会停掉。
-- 下载下来的视频只留在应用缓存里，用来转成 GIF，不会放进相册。只有点「保存到手机」并确认之后，GIF 才会出现在相册的「存GIF」文件夹。
-- 点页面里的「清除缓存」会删掉这些已下载的视频。下次保存同一条会重新下载。
-- 访问 X 需要你平时能打开 X 的网络。应用只向 X 的视频地址和公开的帖子接口发请求。
+- 标题下面有版本号。新包安装后应显示当前版本。
+- 「清除缓存」在「保存为 GIF」下面。它删掉已下载的视频，下次保存同一条会重新下载。这些视频不会出现在相册里。
+- 如果 VPN 是按应用代理的，要把「存 GIF」加进代理列表。只代理 X 本身时，这个应用读不到帖子。
+- 应用只向 X 的视频地址和公开的帖子接口发请求。
 - Android 9 及更早的系统，第一次保存时会请求存储权限。
 
 ### 自己编译
@@ -123,9 +124,10 @@ If the post is a still photo, the app offers to save the original image and hide
 - Sharing text into 存 GIF also fills the link box.
 - If the system is allowed to open `x.com` links with 存 GIF, tapping a post can offer this app.
 - Videos longer than 20 seconds are refused, so the GIF does not become huge. Downloads over 25 MB stop as well.
-- The downloaded video stays in the app cache and is used to build the GIF. It is not added to the gallery. The GIF appears in the gallery folder 存GIF only after you confirm 保存到手机.
-- 清除缓存 deletes those downloaded videos. Saving the same post again downloads it once more.
-- Reaching X needs the same network you already use to open X. The app only requests X video hosts and the public post APIs.
+- The version is shown under the title.
+- 清除缓存 sits under 保存为 GIF. It deletes downloaded videos, and saving the same post downloads it again. Those videos are not added to the gallery.
+- If the VPN proxies selected apps only, add 存 GIF to that list. Proxying the X app alone leaves this app unable to read the post.
+- The app only requests X video hosts and the public post APIs.
 - On Android 9 and earlier, the first save asks for storage permission.
 
 ### Build it yourself

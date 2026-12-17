@@ -5,11 +5,16 @@ import org.json.JSONObject
 data class RemoteMedia(val kind: String, val url: String)
 
 object TweetMedia {
-    private val API_HOSTS = setOf("api.fxtwitter.com", "api.vxtwitter.com")
+    private val API_HOSTS = setOf(
+        "cdn.syndication.twimg.com",
+        "api.fxtwitter.com",
+        "api.vxtwitter.com",
+    )
     val MEDIA_HOSTS = setOf("video.twimg.com", "pbs.twimg.com")
 
     fun load(link: XLink): RemoteMedia {
-        val urls = ArrayList<String>(2)
+        val urls = ArrayList<String>(3)
+        urls += Syndication.url(link.id)
         if (link.screenName != null) {
             urls += "https://api.fxtwitter.com/${link.screenName}/status/${link.id}"
             urls += "https://api.vxtwitter.com/${link.screenName}/status/${link.id}"
@@ -17,20 +22,60 @@ object TweetMedia {
             urls += "https://api.fxtwitter.com/status/${link.id}"
             urls += "https://api.vxtwitter.com/Twitter/status/${link.id}"
         }
-        var last = UserMessage("读不到这条帖子，可能已被删除，或 X 暂时不让读取。")
+        var last = UserMessage("读不到这条帖子。请确认 VPN 已经代理「存 GIF」，再点一次。")
         for (url in urls) {
             try {
                 val json = JSONObject(Net.getText(url, API_HOSTS))
-                val picked = pick(extract(json), link.index)
+                val picked = pick(extractAny(json), link.index)
                 if (picked != null) return picked
                 last = UserMessage("这条帖子里没有 GIF、视频或图片。")
             } catch (error: UserMessage) {
                 last = error
             } catch (_: Exception) {
-                last = UserMessage("读不到这条帖子，可能已被删除，或 X 暂时不让读取。")
+                last = UserMessage("读不到这条帖子。请确认 VPN 已经代理「存 GIF」，再点一次。")
             }
         }
         throw last
+    }
+
+    private fun extractAny(json: JSONObject): List<RemoteMedia> {
+        val fromApi = extract(json)
+        if (fromApi.isNotEmpty()) return fromApi
+        return fromSyndication(json)
+    }
+
+    private fun fromSyndication(json: JSONObject): List<RemoteMedia> {
+        val array = json.optJSONArray("mediaDetails") ?: return emptyList()
+        val items = ArrayList<RemoteMedia>(array.length())
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val kind = kindOf(item.optString("type")) ?: continue
+            val url = mediaUrl(item) ?: continue
+            items += RemoteMedia(kind, url)
+        }
+        return items
+    }
+
+    private fun mediaUrl(item: JSONObject): String? {
+        val variants = item.optJSONObject("video_info")?.optJSONArray("variants")
+        if (variants != null) {
+            var best: String? = null
+            var bitrate = -1
+            for (i in 0 until variants.length()) {
+                val variant = variants.optJSONObject(i) ?: continue
+                val url = variant.optString("url")
+                if (!url.startsWith("https://video.twimg.com/") && !url.startsWith("https://pbs.twimg.com/")) continue
+                val rate = variant.optInt("bitrate", 0)
+                if (best == null || rate >= bitrate) {
+                    best = url
+                    bitrate = rate
+                }
+            }
+            if (best != null) return best
+        }
+        val photo = item.optString("media_url_https")
+        if (photo.startsWith("https://pbs.twimg.com/")) return photo
+        return null
     }
 
     private fun extract(json: JSONObject): List<RemoteMedia> {

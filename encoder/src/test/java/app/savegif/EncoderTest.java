@@ -44,6 +44,12 @@ class EncoderTest {
     }
 
     @Test
+    void buildsTheSameSyndicationTokenAsTheXEmbed() {
+        assertEquals("5656t3xn9si", Syndication.token("2133054748484112821"));
+        assertTrue(Syndication.url("2133054748484112821").startsWith("https://cdn.syndication.twimg.com/tweet-result?id="));
+    }
+
+    @Test
     void writesAGifHeaderAndPlaysTwoFrames() {
         int[] red = fill(8, 8, 0x00ff0000);
         int[] blue = fill(8, 8, 0x000000ff);
