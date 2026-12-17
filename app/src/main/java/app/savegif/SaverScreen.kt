@@ -78,6 +78,9 @@ fun SaverScreen(model: SaverViewModel) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) model.save()
     }
+    val videoPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) model.saveVideo()
+    }
 
     Column(
         modifier = Modifier
@@ -169,6 +172,21 @@ fun SaverScreen(model: SaverViewModel) {
             if (state.error.isNotBlank()) {
                 Text(state.error, color = Color(0xFFB91C1C), fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
             }
+            if (state.videoSaved) {
+                Text(
+                    "原视频已保存。打开相册，切到「视频」，文件夹是「存GIF」。",
+                    color = Color(0xFF166534),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+            } else if (state.videoReady && state.phase != Phase.Working) {
+                OutlinedButton(
+                    onClick = model::askSaveVideo,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp),
+                ) { Text("把原视频存到相册") }
+            }
             val ready = state.ready
             if (ready != null) {
                 GifPreview(ready.bytes)
@@ -255,6 +273,25 @@ fun SaverScreen(model: SaverViewModel) {
                         permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
                     } else {
                         model.save()
+                    }
+                }) { Text("保存到手机") }
+            },
+            dismissButton = {
+                TextButton(onClick = model::dismissSave) { Text("先不保存") }
+            },
+        )
+    }
+    if (state.askSaveVideo) {
+        AlertDialog(
+            onDismissRequest = model::dismissSave,
+            title = { Text("把原视频存到相册？") },
+            text = { Text("这份还没转成 GIF。确认后会出现在相册的视频里，文件夹是「存GIF」，文件是 mp4。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (needsStoragePermission(context)) {
+                        videoPermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    } else {
+                        model.saveVideo()
                     }
                 }) { Text("保存到手机") }
             },

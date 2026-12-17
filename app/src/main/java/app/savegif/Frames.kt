@@ -35,7 +35,7 @@ object Frames {
         val duration = trackDurationMs(file).takeIf { it > 0 } ?: durationMs
         val bitmaps = decode(file, level, duration).ifEmpty { retrieve(file, level, duration) }
         if (bitmaps.isEmpty()) {
-            throw UserMessage("视频已经下到手机上了，但这台手机解不开里面的画面。")
+            throw UserMessage("这台手机解不开视频里的画面，还没做成 GIF。视频只在应用内部，相册里还没有。")
         }
         return pack(bitmaps, level.maxWidth)
     }

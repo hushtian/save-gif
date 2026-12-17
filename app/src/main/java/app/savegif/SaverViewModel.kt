@@ -35,6 +35,9 @@ data class UiState(
     val ready: ReadyFile? = null,
     val askSave: Boolean = false,
     val saved: Boolean = false,
+    val videoReady: Boolean = false,
+    val askSaveVideo: Boolean = false,
+    val videoSaved: Boolean = false,
     val screenName: String? = null,
 )
 
@@ -93,7 +96,7 @@ class SaverViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissSave() {
-        _state.update { it.copy(askSave = false) }
+        _state.update { it.copy(askSave = false, askSaveVideo = false) }
     }
 
     fun askSave() {
@@ -108,7 +111,10 @@ class SaverViewModel(app: Application) : AndroidViewModel(app) {
                 phase = Phase.Working,
                 error = "",
                 saved = false,
+                videoSaved = false,
+                videoReady = false,
                 askSave = false,
+                askSaveVideo = false,
                 screenName = link.screenName,
                 status = if (level == SizeLevel.Clear && it.ready == null) {
                     "正在下载视频并转成 GIF，一般几秒钟。"
@@ -124,9 +130,37 @@ class SaverViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(phase = Phase.Ready, status = "", ready = ready, askSave = ask)
                 }
             } catch (error: UserMessage) {
-                _state.update { it.copy(phase = Phase.Error, status = "", error = error.message ?: "转换失败了，过一会儿再试。") }
+                _state.update {
+                    it.copy(
+                        phase = Phase.Error,
+                        status = "",
+                        error = error.message ?: "转换失败了，过一会儿再试。",
+                        videoReady = sourceFile?.exists() == true && photoBytes == null,
+                    )
+                }
             } catch (_: Exception) {
                 _state.update { it.copy(phase = Phase.Error, status = "", error = "网络中断了，再点一次保存为 GIF。") }
+            }
+        }
+    }
+
+    fun askSaveVideo() {
+        if (sourceFile?.exists() == true) _state.update { it.copy(askSaveVideo = true) }
+    }
+
+    fun saveVideo() {
+        val file = sourceFile?.takeIf { it.exists() } ?: return
+        val name = "x-${sourceId ?: "video"}.mp4"
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    GalleryStore.saveVideo(getApplication(), file, name)
+                }
+                _state.update { it.copy(videoSaved = true, askSaveVideo = false, error = "") }
+            } catch (error: UserMessage) {
+                _state.update { it.copy(askSaveVideo = false, error = error.message ?: "系统没有允许保存到相册。") }
+            } catch (_: Exception) {
+                _state.update { it.copy(askSaveVideo = false, error = "系统没有允许保存到相册。") }
             }
         }
     }

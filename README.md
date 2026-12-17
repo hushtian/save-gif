@@ -51,7 +51,9 @@ https://github.com/hushtian/save-gif/releases/latest/download/save-gif.apk
 - 从别的应用把文字分享到「存 GIF」，链接也会填进输入框。
 - 在系统设置里允许「存 GIF」打开 `x.com` 链接后，点开帖子时可以选择这个应用。
 - 超过 20 秒的视频不会转，避免 GIF 过大。下载超过 25 MB 也会停掉。
-- 转换需要能访问网络。应用只向 X 的视频地址和公开的帖子接口发请求。
+- 下载下来的视频先放在应用内部，相册里看不到。只有点「保存到手机」并确认之后，GIF 才会出现在相册的「存GIF」文件夹。
+- 如果这台手机解不开画面、做不出 GIF，页面上会出现「把原视频存到相册」。确认后，到相册的「视频」里找「存GIF」文件夹，文件名类似 `x-帖子编号.mp4`。
+- 访问 X 需要你平时能打开 X 的网络。应用只向 X 的视频地址和公开的帖子接口发请求。
 - Android 9 及更早的系统，第一次保存时会请求存储权限。
 
 ### 自己编译
@@ -121,7 +123,9 @@ If the post is a still photo, the app offers to save the original image and hide
 - Sharing text into 存 GIF also fills the link box.
 - If the system is allowed to open `x.com` links with 存 GIF, tapping a post can offer this app.
 - Videos longer than 20 seconds are refused, so the GIF does not become huge. Downloads over 25 MB stop as well.
-- Conversion needs a network connection. The app only requests X video hosts and the public post APIs.
+- The downloaded video stays inside the app until you confirm a save. The gallery does not show it before that.
+- If this phone cannot turn the video into a GIF, the screen offers 把原视频存到相册. After you confirm, look under the gallery’s videos, in the folder 存GIF. The name looks like `x-<post id>.mp4`.
+- Reaching X needs the same network you already use to open X. The app only requests X video hosts and the public post APIs.
 - On Android 9 and earlier, the first save asks for storage permission.
 
 ### Build it yourself
