@@ -212,8 +212,7 @@ class SaverViewModel(app: Application) : AndroidViewModel(app) {
             throw UserMessage("这条超过 20 秒，转成 GIF 会太大。")
         }
         val clip = Frames.pixels(file, level, sourceSeconds * 1000L)
-        val delay = (100 / level.fps).coerceAtLeast(2)
-        val gif = GifEncoder.encode(clip.width, clip.height, clip.frames, delay, level.colors)
+        val gif = GifEncoder.encode(clip.width, clip.height, clip.frames, clip.delayCs, level.colors)
         if (gif.size < 100) throw UserMessage("视频转 GIF 失败了，换一条链接再试。")
         return ReadyFile(
             bytes = gif,

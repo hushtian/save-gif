@@ -64,9 +64,10 @@ class EncoderTest {
     void decodesAnXGifVideoWhenTheSampleIsPresent() throws Exception {
         File sample = new File("/tmp/jcodec-test/sample.mp4");
         Assumptions.assumeTrue(sample.isFile());
-        H264Frames.Clip clip = H264Frames.clip(sample, 8, 360);
+        H264Frames.Clip clip = H264Frames.clip(sample, 90, 160);
         assertNotNull(clip);
-        assertEquals(8, clip.frames.length);
+        assertEquals(65, clip.frames.length);
+        assertEquals(6, clip.delayCs);
         assertTrue(clip.width <= 360 && clip.width >= 2);
         assertTrue(clip.height >= 2);
         HashSet<Integer> colors = new HashSet<>();

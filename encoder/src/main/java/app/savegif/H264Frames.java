@@ -2,8 +2,11 @@ package app.savegif;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Comparator;
 import org.jcodec.api.FrameGrab;
 import org.jcodec.api.JCodecException;
+import org.jcodec.api.PictureWithMetadata;
 import org.jcodec.common.io.NIOUtils;
 import org.jcodec.common.io.SeekableByteChannel;
 import org.jcodec.common.model.ColorSpace;
@@ -21,12 +24,24 @@ public final class H264Frames {
     public static final class Clip {
         public final int width;
         public final int height;
+        public final int delayCs;
         public final int[][] frames;
 
-        public Clip(int width, int height, int[][] frames) {
+        public Clip(int width, int height, int delayCs, int[][] frames) {
             this.width = width;
             this.height = height;
+            this.delayCs = delayCs;
             this.frames = frames;
+        }
+    }
+
+    private static final class Mark {
+        final double timestamp;
+        final double duration;
+
+        Mark(double timestamp, double duration) {
+            this.timestamp = timestamp;
+            this.duration = duration;
         }
     }
 
@@ -35,40 +50,53 @@ public final class H264Frames {
         int limit = Math.max(2, maxWidth);
         SeekableByteChannel channel = NIOUtils.readableChannel(file);
         try {
-            int total = count(channel);
-            if (total <= 0) return null;
+            ArrayList<Mark> marks = marks(channel);
+            if (marks.isEmpty()) return null;
+            int[] slots = slots(marks, want);
+            int keep = 0;
+            for (int slot : slots) if (slot >= 0) keep++;
+            if (keep == 0) return null;
             channel.setPosition(0);
-            int keep = Math.min(want, total);
-            boolean[] selected = new boolean[total];
-            for (int index = 0; index < keep; index++) {
-                selected[(int) ((long) index * total / keep)] = true;
-            }
             FrameGrab grab = grab(channel);
             int[][] frames = new int[keep][];
             int width = 0;
             int height = 0;
+            int seen = 0;
             int stored = 0;
-            for (int index = 0; index < total; index++) {
-                Picture picture = grab.getNativeFrame();
-                if (picture == null) break;
-                if (!selected[index]) continue;
-                int[] argb = argb(picture, limit);
-                if (width == 0) {
-                    width = scaledWidth(picture, limit);
-                    height = scaledHeight(picture, limit);
+            PictureWithMetadata next;
+            while (stored < keep && (next = grab.getNativeFrameWithMetadata()) != null) {
+                int slot = seen < slots.length ? slots[seen] : -1;
+                if (slot >= 0) {
+                    int[] argb = argb(next.getPicture(), limit);
+                    if (width == 0) {
+                        width = scaledWidth(next.getPicture(), limit);
+                        height = scaledHeight(next.getPicture(), limit);
+                    }
+                    if (argb.length != width * height) {
+                        argb = fit(
+                                argb,
+                                scaledWidth(next.getPicture(), limit),
+                                scaledHeight(next.getPicture(), limit),
+                                width,
+                                height);
+                    }
+                    frames[slot] = argb;
+                    stored++;
                 }
-                if (argb.length != width * height) {
-                    argb = fit(argb, scaledWidth(picture, limit), scaledHeight(picture, limit), width, height);
-                }
-                frames[stored++] = argb;
+                seen++;
+                if (seen >= 600) break;
             }
             if (stored == 0 || width <= 0 || height <= 0) return null;
             if (stored != frames.length) {
                 int[][] trimmed = new int[stored][];
-                System.arraycopy(frames, 0, trimmed, 0, stored);
-                frames = trimmed;
+                int count = 0;
+                for (int[] frame : frames) {
+                    if (frame != null) trimmed[count++] = frame;
+                }
+                if (count == 0) return null;
+                frames = count == trimmed.length ? trimmed : java.util.Arrays.copyOf(trimmed, count);
             }
-            return new Clip(width, height, frames);
+            return new Clip(width, height, delayCs(marks, frames.length), frames);
         } catch (JCodecException error) {
             throw new IOException(error.getMessage(), error);
         } finally {
@@ -76,14 +104,50 @@ public final class H264Frames {
         }
     }
 
-    private static int count(SeekableByteChannel channel) throws IOException, JCodecException {
+    private static ArrayList<Mark> marks(SeekableByteChannel channel) throws IOException, JCodecException {
         FrameGrab grab = grab(channel);
-        int total = 0;
-        while (grab.getNativeFrame() != null) {
-            total++;
-            if (total >= 600) break;
+        ArrayList<Mark> marks = new ArrayList<>();
+        PictureWithMetadata frame;
+        while ((frame = grab.getNativeFrameWithMetadata()) != null && marks.size() < 600) {
+            marks.add(new Mark(frame.getTimestamp(), frame.getDuration()));
         }
-        return total;
+        return marks;
+    }
+
+    /** Output position for each decode index, or -1 when that frame is dropped. */
+    private static int[] slots(ArrayList<Mark> marks, int want) {
+        Integer[] order = new Integer[marks.size()];
+        for (int i = 0; i < order.length; i++) order[i] = i;
+        java.util.Arrays.sort(order, Comparator.comparingDouble(index -> marks.get(index).timestamp));
+        int keep = Math.min(want, order.length);
+        int[] slots = new int[marks.size()];
+        java.util.Arrays.fill(slots, -1);
+        int previous = -1;
+        int stored = 0;
+        for (int i = 0; i < keep; i++) {
+            int index = (int) ((long) i * order.length / keep);
+            if (index <= previous) index = previous + 1;
+            if (index >= order.length) break;
+            previous = index;
+            slots[order[index]] = stored++;
+        }
+        return slots;
+    }
+
+    private static int delayCs(ArrayList<Mark> marks, int kept) {
+        double start = Double.POSITIVE_INFINITY;
+        double end = 0;
+        for (Mark mark : marks) {
+            if (mark.timestamp < start) start = mark.timestamp;
+            double stop = mark.timestamp + Math.max(0, mark.duration);
+            if (stop > end) end = stop;
+        }
+        double span = end - start;
+        if (span < 0.02) span = kept * 0.06;
+        int delay = (int) Math.round(span / Math.max(1, kept) * 100.0);
+        if (delay < 2) return 2;
+        if (delay > 50) return 50;
+        return delay;
     }
 
     private static FrameGrab grab(SeekableByteChannel channel) throws IOException, JCodecException {

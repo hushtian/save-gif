@@ -19,9 +19,9 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 
 enum class SizeLevel(val fps: Int, val maxWidth: Int, val colors: Int, val maxFrames: Int, val suffix: String) {
-    Clear(8, 360, 128, 30, ""),
-    Medium(8, 240, 64, 24, "-m"),
-    Small(6, 160, 32, 18, "-s"),
+    Clear(16, 360, 128, 90, ""),
+    Medium(10, 240, 64, 40, "-m"),
+    Small(8, 160, 32, 24, "-s"),
 }
 
 object Frames {
@@ -34,9 +34,10 @@ object Frames {
         normalize(file)
         val duration = trackDurationMs(file).takeIf { it > 0 } ?: durationMs
         try {
-            val clip = H264Frames.clip(file, frameCount(duration * 1000L, level), level.maxWidth)
+            val want = if (level == SizeLevel.Clear) level.maxFrames else frameCount(duration * 1000L, level)
+            val clip = H264Frames.clip(file, want, level.maxWidth)
             if (clip != null && clip.frames.isNotEmpty()) {
-                return ArgbClip(clip.width, clip.height, clip.frames)
+                return ArgbClip(clip.width, clip.height, clip.frames, clip.delayCs)
             }
         } catch (_: Exception) {
         }
@@ -44,7 +45,7 @@ object Frames {
         if (bitmaps.isEmpty()) {
             throw UserMessage("这台手机解不开视频里的画面，还没做成 GIF。")
         }
-        return pack(bitmaps, level.maxWidth)
+        return pack(bitmaps, level.maxWidth, delayCs(duration, bitmaps.size))
     }
 
     private fun normalize(file: File) {
@@ -601,7 +602,12 @@ object Frames {
         return copy
     }
 
-    private fun pack(bitmaps: List<Bitmap>, maxWidth: Int): ArgbClip {
+    private fun delayCs(durationMs: Long, frames: Int): Int {
+        if (durationMs <= 0L || frames <= 0) return 6
+        return (durationMs.toDouble() / frames / 10.0).toInt().coerceIn(2, 50)
+    }
+
+    private fun pack(bitmaps: List<Bitmap>, maxWidth: Int, delayCs: Int): ArgbClip {
         val first = scale(bitmaps[0], maxWidth)
         val width = first.width
         val height = first.height
@@ -620,7 +626,7 @@ object Frames {
             if (first !== bitmaps[0]) first.recycle()
             bitmaps.forEach { if (!it.isRecycled) it.recycle() }
         }
-        return ArgbClip(width, height, frames)
+        return ArgbClip(width, height, frames, delayCs)
     }
 
     private fun open(extractor: MediaExtractor, descriptor: ParcelFileDescriptor, length: Long) {
@@ -667,4 +673,4 @@ object Frames {
     }
 }
 
-data class ArgbClip(val width: Int, val height: Int, val frames: Array<IntArray>)
+data class ArgbClip(val width: Int, val height: Int, val frames: Array<IntArray>, val delayCs: Int)

@@ -39,7 +39,7 @@ https://github.com/hushtian/save-gif/releases/latest/download/save-gif.apk
 
 | 按钮 | 效果 |
 | --- | --- |
-| 清晰 | 较宽的画面，颜色更多，文件最大 |
+| 清晰 | 保留原来的帧数和速度，画面最顺，文件最大 |
 | 压缩 | 画面窄一些，文件大约是清晰档的一小半 |
 | 更小 | 画面更窄、颜色更少，文件最小 |
 
@@ -112,7 +112,7 @@ Size choices:
 
 | Button | Result |
 | --- | --- |
-| 清晰 | Wider picture, more colors, largest file |
+| 清晰 | Keeps the original frames and speed, smoothest, largest file |
 | 压缩 | Narrower picture, often well under half the clear file |
 | 更小 | Narrowest picture, fewest colors, smallest file |
 
